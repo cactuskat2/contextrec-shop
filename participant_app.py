@@ -9,14 +9,17 @@
 
 运行：streamlit run participant_app.py
 
-URL 参数模板（问卷各分组分别使用对应链接）：
-  实验一   ?exp=exp1&cond=low&style=A|B&pid=被试ID
+URL 参数模板（问卷各分组分别使用对应链接，pid 可省略由系统自动生成）：
+  实验一   ?exp=exp1&cond=low&style=A|B
            （只操纵一致性，固定目标导向；style 由问卷风格选择题传入，系统内不再自选）
-  实验二   ?exp=exp2&cond=high&pid=被试ID
+  实验二   ?exp=exp2&cond=high
            （只操纵一致性，固定探索性浏览）
-  实验三A  ?exp=exp3a&cond=low|high&info=control|diagnostic&pid=被试ID
-  实验三B  ?exp=exp3b&cond=low|high&surprise=natural|spoiler&pid=被试ID
-  可选     &ret=问卷返回链接（https:// 开头，覆盖下方默认配置）
+  实验三A  ?exp=exp3a&cond=low|high&info=control|diagnostic
+  实验三B  ?exp=exp3b&cond=low|high&surprise=natural|spoiler
+  可选     &pid=被试ID（省略则自动生成）；&ret=问卷返回链接（https:// 开头）
+
+数据回传（完成码方案）：完成页醒目展示完成码 `pid|choice|rec_view|total_view`，
+被试复制后粘贴回问卷的填空题，研究者据此清洗数据。无需问卷平台高级版传参。
 
 图片插槽：data/product_images/{商品编号}.png 为图一，{商品编号}_2.png 为图二
 （支持 png/jpg/jpeg；缺图显示占位卡片，不影响运行）。
@@ -26,12 +29,12 @@ import re
 import time
 import base64
 import functools
+import uuid
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlparse, parse_qsl, urlunparse
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_DIR = BASE_DIR / "data" / "product_images"
@@ -379,6 +382,10 @@ qp = st.query_params
 exp = qp.get("exp", "")
 cond = qp.get("cond", "")
 pid = qp.get("pid", "")
+# 完成码方案：链接可不带 pid，系统自动生成并保持在本次会话内稳定
+if not pid:
+    pid = st.session_state.get("auto_pid") or ("G" + uuid.uuid4().hex[:10])
+    st.session_state.auto_pid = pid
 goal = qp.get("goal", "")
 # 实验一固定目标导向、实验二固定探索性：只操纵一致性，不操纵购物目标
 if exp == "exp1":
@@ -626,36 +633,21 @@ if page == "done":
     shop_header("任务完成")
     decision = st.session_state.get("decision", "choose")
     if decision == "choose":
-        st.success("您选择的商品已记录，感谢您的参与！请返回问卷继续作答。")
+        st.success("您选择的商品已记录，感谢您的参与！")
     else:
-        st.info("您的浏览结果已记录，感谢您的参与！请返回问卷继续作答。")
+        st.info("您的浏览结果已记录，感谢您的参与！")
 
     rec_view = st.session_state.get("rec_view", "")
     total_view = st.session_state.get("total_view", "")
-    payload = {"type": "contextrec_done", "pid": pid, "exp": exp, "cond": cond,
-               "choice": decision, "done": "1",
-               "rec_view": str(rec_view), "total_view": str(total_view)}
-    # 尽力自动回传：若系统由问卷 window.open 打开，向 opener 投递数据，
-    # 问卷 HTML 题监听 message 后写入自定义变量。失败不影响下方完成码兜底。
-    components.html(
-        "<script>const d=" + json.dumps(payload, ensure_ascii=False) + ";"
-        "const ts=[];"
-        "try{if(window.opener)ts.push(window.opener);}catch(e){}"
-        "try{if(window.top&&window.top.opener)ts.push(window.top.opener);}catch(e){}"
-        "try{if(window.parent&&window.parent.opener)ts.push(window.parent.opener);}catch(e){}"
-        "ts.forEach(t=>{try{t.postMessage(d,'*');}catch(e){}});</script>",
-        height=0)
-
+    code = f"{pid}|{decision}|{rec_view}|{total_view}"
+    st.markdown('<div class="task-box"><b>最后一步：</b>请复制下方完成码，'
+                '返回问卷粘贴到对应的填空题，即可完成本次任务。</div>',
+                unsafe_allow_html=True)
+    st.code(code, language=None)
+    st.caption("完成码包含您的匿名编号、选择与浏览时长，仅用于学术研究。"
+               "点击代码框右上角可一键复制。")
     url = return_url(decision)
     if url:
         st.link_button("返回问卷继续作答", url, type="primary", width="stretch")
-    else:
-        st.warning("问卷返回链接尚未配置：请研究者填写 QUESTIONNAIRE_URLS，"
-                   "或在跳转链接中加入 ret 参数。")
-
-    code = f"{pid}|{decision}|{rec_view}|{total_view}"
-    with st.expander("备用完成码（若无法自动返回问卷）"):
-        st.code(code, language=None)
-        st.caption("请复制以上完成码，粘贴到问卷中对应的填空题，研究者据此核对您的选择与浏览时长。")
     st.markdown(FOOTER, unsafe_allow_html=True)
     st.stop()
