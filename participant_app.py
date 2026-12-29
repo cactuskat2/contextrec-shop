@@ -1,0 +1,513 @@
+# -*- coding: utf-8 -*-
+"""ContextRec 正式实验版（被试端，嵌入问卷使用）。
+
+与演示版 app.py 的区别：
+  1. 实验条件由 URL 参数锁定（问卷随机分组后跳转），被试不可更改；
+  2. 不显示任何算法得分 / 权重 / 排序信息，只呈现材料规定的刺激卡片；
+  3. 补齐偏好基线展示、实验三A诊断性模块、实验三B提前剧透广告；
+  4. 按被试ID（pid）分文件记录数据到 data/choices/{pid}.jsonl，并发安全。
+
+运行：streamlit run participant_app.py
+
+URL 参数模板（问卷各分组分别使用对应链接）：
+  实验一   ?exp=exp1&cond=low|high&goal=goal|explore&pid=被试ID
+  实验二   ?exp=exp2&cond=low|high&goal=goal|explore&pid=被试ID
+  实验三A  ?exp=exp3a&cond=low|high&info=control|diagnostic&pid=被试ID
+  实验三B  ?exp=exp3b&cond=low|high&surprise=natural|spoiler&pid=被试ID
+  可选     &ret=问卷返回链接（https:// 开头，覆盖下方默认配置）
+
+图片插槽：data/product_images/{商品编号}.png 为图一，{商品编号}_2.png 为图二
+（支持 png/jpg/jpeg；缺图显示占位卡片，不影响运行）。
+"""
+import json
+import re
+import time
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlencode, urlparse, parse_qsl, urlunparse
+
+import streamlit as st
+
+BASE_DIR = Path(__file__).resolve().parent
+IMAGE_DIR = BASE_DIR / "data" / "product_images"
+CHOICES_DIR = BASE_DIR / "data" / "choices"
+CHOICES_DIR.mkdir(parents=True, exist_ok=True)
+
+# ======================================================================
+# 研究者配置区（正式收数据前必须核对）
+# ======================================================================
+
+# 各实验完成后返回的问卷链接；也可用 URL 参数 ret 覆盖
+QUESTIONNAIRE_URLS = {
+    "exp1": "",
+    "exp2": "",
+    "exp3a": "",
+    "exp3b": "",
+}
+
+# 价格：材料已确定的填数字；前测未定的保持 None（卡片上不显示价格行）
+PRICES = {
+    "P009": None, "P010": None,
+    "P016": 169, "P017": 169,
+    "P018": None, "P019": None,
+    "P020": None,
+}
+
+# 实验三A「需求匹配度解析」四维度参数。
+# 红线：必须按最终选定商品的真实核验属性填写，不得编造；None 显示“待核验”。
+DIAGNOSTIC_INFO = {
+    "P018": {"防泼水": None, "自重": None, "容量": None, "携带方式": "双肩背负"},
+    "P019": {"防泼水": None, "自重": None, "容量": None, "携带方式": "斜挎/胸挂，可变形组合"},
+}
+
+# ======================================================================
+# 刺激材料（文字取自《实验材料配图审核版 v1.2》）
+# ======================================================================
+
+PRODUCTS = {
+    "P001": ("简约陶瓷马克杯", "纯白/浅灰色，造型简洁，日常饮水使用。"),
+    "P002": ("原木桌面笔筒", "浅原木色，线条简洁，桌面收纳使用。"),
+    "P003": ("纯棉素色抱枕", "低饱和纯色，简约方形，居家装饰使用。"),
+    "P004": ("亚麻桌布", "自然亚麻色，素雅纹理，日常餐桌使用。"),
+    "P005": ("撞色陶瓷马克杯", "高饱和撞色，几何图案，日常饮水使用。"),
+    "P006": ("波普艺术桌面笔筒", "鲜明色块与图形装饰，桌面收纳使用。"),
+    "P007": ("高饱和撞色抱枕", "明快撞色与艺术图案，居家装饰使用。"),
+    "P008": ("波普风桌布", "高饱和图案与鲜明色彩，日常餐桌使用。"),
+    "P009": ("北欧简约磨砂玻璃冷水壶", "简洁外观、低饱和色调，适合日常居家饮水。"),
+    "P010": ("高饱和撞色波普艺术抱枕", "鲜明撞色与艺术图案，适合居家空间装饰。"),
+    "P011": ("纯白陶瓷餐盘套装", "纯白色、简洁造型，适合日常用餐。"),
+    "P012": ("原木色桌面收纳盒", "浅原木色、实用收纳设计，适合桌面整理。"),
+    "P013": ("素色亚麻四件套", "低饱和素色、自然亚麻质感，适合卧室日常使用。"),
+    "P014": ("透明磨砂玻璃冷水壶", "透明磨砂质感、简约外观，适合居家饮水。"),
+    "P015": ("浅灰色纯棉毛巾", "浅灰素色、简洁实用，适合日常清洁使用。"),
+    "P016": ("极简磨砂白杯·白茶雪松香型香薰蜡烛", "简约磨砂白色容器，整体风格素雅，适合居家放松。"),
+    "P017": ("高饱和撞色·焦糖奶香香型香薰蜡烛", "撞色与活泼视觉风格，适合居家氛围装饰。"),
+    "P018": ("经典户外防泼水双肩背包", "传统双肩背包款式，面向户外徒步使用。"),
+    "P019": ("模块化磁吸机能斜挎/胸挂变形包", "模块化斜挎/胸挂设计，区别于传统双肩背包款式，面向同一户外徒步任务。"),
+    "P020": ("磁吸悬浮月球造型香薰扩香器", "月球造型与磁吸悬浮视觉设计，外观新颖，属于居家生活用品。"),
+}
+
+EXP1_BASELINE = {"A": ["P001", "P002", "P003", "P004"],
+                 "B": ["P005", "P006", "P007", "P008"]}
+EXP2_ORDERS = ["P011", "P012", "P013", "P014", "P015"]
+EXP3B_ARCHIVE = ["P001", "P002", "P003"]
+
+GOAL_TEXT = {
+    "goal": "您本次带有明确的购物任务：请为家中挑选一件符合需求的实用好物，并做出选择。",
+    "explore": "您本次没有特定购买目标：请随意浏览，看看有没有让您眼前一亮的好物，并做出选择。",
+}
+
+REC_BADGE = "平台精选推荐 · 该商品由系统根据您的偏好画像生成"
+
+
+def stimulus_product(exp: str, cond: str, style: str | None) -> str:
+    if exp == "exp1":
+        if style == "A":
+            return "P009" if cond == "low" else "P010"
+        return "P010" if cond == "low" else "P009"
+    return {"exp2": {"low": "P016", "high": "P017"},
+            "exp3a": {"low": "P018", "high": "P019"},
+            "exp3b": {"low": "P009", "high": "P020"}}[exp][cond]
+
+
+# ======================================================================
+# 数据记录（每被试一个 jsonl 文件，避免并发写同一 CSV）
+# ======================================================================
+
+def log_event(pid: str, event: str, **extra):
+    rec = {"ts": datetime.now().isoformat(timespec="seconds"),
+           "pid": pid, "event": event, **extra}
+    with open(CHOICES_DIR / f"{pid}.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def prior_decision(pid: str):
+    path = CHOICES_DIR / f"{pid}.jsonl"
+    if not path.exists():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if rec.get("event") == "decision":
+            return rec
+    return None
+
+
+# ======================================================================
+# 图片与卡片渲染
+# ======================================================================
+
+def find_image(product_id: str, second: bool = False):
+    stem = f"{product_id}_2" if second else product_id
+    for ext in (".png", ".jpg", ".jpeg"):
+        path = IMAGE_DIR / f"{stem}{ext}"
+        if path.exists():
+            return path
+    if second:
+        return find_image(product_id)  # 只有一张图时图二复用图一
+    return None
+
+
+def placeholder_html(name: str, height: int = 150):
+    return (f'<div class="img-placeholder" style="height:{height}px;">'
+            f'{name}<br>（图片待补充）</div>')
+
+
+def show_image(product_id: str, second: bool = False, height: int = 150):
+    img = find_image(product_id, second)
+    if img is not None:
+        st.image(str(img), width="stretch")
+    else:
+        st.markdown(placeholder_html(PRODUCTS[product_id][0], height),
+                    unsafe_allow_html=True)
+
+
+def product_card(product_id: str, two_images: bool = False, badge: str | None = None):
+    name, desc = PRODUCTS[product_id]
+    with st.container(border=True):
+        if two_images:
+            c1, c2 = st.columns(2)
+            with c1:
+                show_image(product_id, second=False, height=200)
+            with c2:
+                show_image(product_id, second=True, height=200)
+        else:
+            show_image(product_id)
+        st.markdown(f'<div class="p-name">{name}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="p-desc">{desc}</div>', unsafe_allow_html=True)
+        price = PRICES.get(product_id)
+        if price is not None:
+            st.markdown(f'<div class="p-price">¥{price}</div>', unsafe_allow_html=True)
+        if badge:
+            st.markdown(f'<div class="p-badge">{badge}</div>', unsafe_allow_html=True)
+
+
+def shop_header(subtitle: str):
+    st.markdown(
+        f'<div class="shop-header"><span class="shop-logo">优选生活</span>'
+        f'<span class="shop-sub">{subtitle}</span></div>',
+        unsafe_allow_html=True)
+
+
+def step_caption(step: int, total: int, label: str):
+    st.markdown(f'<div class="step-bar">第 {step} / {total} 步 · {label}</div>',
+                unsafe_allow_html=True)
+
+
+CSS = """
+<style>
+#MainMenu, header[data-testid="stHeader"], footer,
+div[data-testid="stToolbar"], div[data-testid="stDecoration"] {visibility:hidden; height:0;}
+.block-container {max-width: 900px; padding-top: 1.2rem; padding-bottom: 3rem;}
+.shop-header {display:flex; align-items:baseline; gap:12px; padding:10px 4px 14px 4px;
+  border-bottom:2px solid #FF6B35; margin-bottom:18px;}
+.shop-logo {font-size:26px; font-weight:800; color:#FF6B35; letter-spacing:2px;}
+.shop-sub {font-size:14px; color:#8a8f99;}
+.step-bar {font-size:13px; color:#8a8f99; margin-bottom:10px;}
+div[data-testid="stVerticalBlockBorderWrapper"] {border-radius:14px; border-color:#eceef2;
+  box-shadow:0 1px 4px rgba(20,24,40,.05); transition:box-shadow .15s;}
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {box-shadow:0 4px 14px rgba(20,24,40,.10);}
+.p-name {font-weight:700; font-size:16px; margin-top:8px; color:#26272b;}
+.p-desc {font-size:13.5px; color:#6b7280; margin-top:4px; line-height:1.6;}
+.p-price {font-size:20px; font-weight:800; color:#FF5000; margin-top:6px;}
+.p-badge {display:inline-block; font-size:12px; color:#FF6B35; background:#FFF3EC;
+  border:1px solid #FFD9C7; border-radius:999px; padding:3px 10px; margin-top:8px;}
+.img-placeholder {background:#f4f5f7; border-radius:10px; display:flex; align-items:center;
+  justify-content:center; text-align:center; color:#9aa0aa; font-size:13px; padding:10px;}
+.order-status {font-size:12px; color:#22a06b; background:#e9f7f1; border-radius:999px;
+  padding:2px 10px; display:inline-block;}
+.order-title {font-size:13px; color:#8a8f99;}
+.feed-tag {font-size:12px; color:#8a8f99; margin-bottom:4px;}
+.diag-box {background:#F7F8FA; border-radius:12px; padding:14px 16px; margin-top:10px;}
+.diag-title {font-weight:700; font-size:15px; margin-bottom:8px; color:#26272b;}
+.diag-row {display:flex; justify-content:space-between; font-size:13.5px;
+  padding:6px 0; border-bottom:1px dashed #e5e7eb;}
+.diag-dim {color:#6b7280;} .diag-val {color:#26272b; font-weight:600;}
+.task-box {background:#FFF8F3; border:1px solid #FFE3D1; border-radius:12px;
+  padding:14px 16px; font-size:14.5px; color:#5b4636; line-height:1.7;}
+.stButton > button {border-radius:10px; font-weight:600;}
+.footer-note {font-size:12px; color:#b0b5bd; text-align:center; margin-top:26px;}
+</style>
+"""
+
+FOOTER = ('<div class="footer-note">本页面为学术研究模拟购物环境，商品与订单信息为实验材料构造数据，'
+          '非真实交易；您的选择将被匿名记录，仅用于学术研究。</div>')
+
+
+# ======================================================================
+# 页面与流程
+# ======================================================================
+
+st.set_page_config(page_title="优选生活｜模拟购物", page_icon="🛍", layout="centered")
+st.markdown(CSS, unsafe_allow_html=True)
+
+qp = st.query_params
+exp = qp.get("exp", "")
+cond = qp.get("cond", "")
+pid = qp.get("pid", "")
+goal = qp.get("goal", "")
+info = qp.get("info", "")
+surprise = qp.get("surprise", "")
+ret = qp.get("ret", "")
+
+EXP_NAMES = {"exp1": "实验一", "exp2": "实验二", "exp3a": "实验三A", "exp3b": "实验三B"}
+
+
+def params_valid() -> str | None:
+    if exp not in EXP_NAMES:
+        return "缺少或无效的 exp 参数（exp1 / exp2 / exp3a / exp3b）"
+    if cond not in ("low", "high"):
+        return "缺少或无效的 cond 参数（low / high）"
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", pid or ""):
+        return "缺少或无效的 pid 参数（被试ID，仅限字母/数字/下划线/连字符）"
+    if exp in ("exp1", "exp2") and goal not in ("goal", "explore"):
+        return "缺少或无效的 goal 参数（goal / explore）"
+    if exp == "exp3a" and info not in ("control", "diagnostic"):
+        return "缺少或无效的 info 参数（control / diagnostic）"
+    if exp == "exp3b" and surprise not in ("natural", "spoiler"):
+        return "缺少或无效的 surprise 参数（natural / spoiler）"
+    if ret and urlparse(ret).scheme not in ("http", "https"):
+        return "ret 返回链接必须以 http:// 或 https:// 开头"
+    return None
+
+
+def researcher_help(error: str):
+    shop_header("链接配置检查（研究者页面）")
+    st.error(f"链接参数不完整：{error}")
+    st.markdown("本页面向研究者：被试必须通过问卷分组跳转链接进入。各实验链接模板如下，"
+                "把 `被试ID` 换成问卷平台传递的唯一编号：")
+    templates = {
+        "实验一": "?exp=exp1&cond=low&goal=goal&pid=TEST001",
+        "实验二": "?exp=exp2&cond=low&goal=goal&pid=TEST001",
+        "实验三A": "?exp=exp3a&cond=low&info=control&pid=TEST001",
+        "实验三B": "?exp=exp3b&cond=low&surprise=natural&pid=TEST001",
+    }
+    for name, t in templates.items():
+        st.markdown(f"- **{name}**：`{t}`　[点此预览]({t})")
+    st.caption("cond=low/high 为不一致性条件；goal=goal/explore 为购物目标；"
+               "info=control/diagnostic 为诊断性干预；surprise=natural/spoiler 为剧透干预。"
+               "完整组合清单见《部署指南.md》。")
+    st.stop()
+
+
+err = params_valid()
+if err:
+    researcher_help(err)
+
+cond_key = (pid, exp, cond, goal, info, surprise)
+if st.session_state.get("cond_key") != cond_key:
+    for k in ("cond_key", "page", "style", "start_ts", "rec_ts", "decision"):
+        st.session_state.pop(k, None)
+    st.session_state.cond_key = cond_key
+
+done_rec = prior_decision(pid)
+if "page" not in st.session_state:
+    if done_rec:
+        st.session_state.page = "done"
+        st.session_state.decision = done_rec.get("decision")
+    else:
+        st.session_state.page = "welcome"
+        st.session_state.start_ts = time.time()
+        log_event(pid, "enter", exp=exp, cond=cond, goal=goal, info=info,
+                  surprise=surprise)
+
+
+def goto(page: str):
+    st.session_state.page = page
+    log_event(pid, "page", page=page)
+    if page == "recommend":
+        st.session_state.rec_ts = time.time()
+    st.rerun()
+
+
+def total_steps() -> int:
+    n = 3  # welcome + baseline + recommend
+    if exp == "exp1":
+        n += 1  # 风格自选
+    if exp == "exp3b" and surprise == "spoiler":
+        n += 1
+    return n
+
+
+def return_url(choice: str) -> str:
+    base = ret or QUESTIONNAIRE_URLS.get(exp, "")
+    if not base:
+        return ""
+    parts = urlparse(base)
+    query = dict(parse_qsl(parts.query))
+    query.update({"pid": pid, "choice": choice, "done": "1"})
+    if "rec_view" in st.session_state:
+        query.update({"rec_view": str(st.session_state.rec_view),
+                      "total_view": str(st.session_state.total_view)})
+    return urlunparse(parts._replace(query=urlencode(query)))
+
+
+page = st.session_state.page
+
+# ---------------- 欢迎页 ----------------
+if page == "welcome":
+    shop_header("欢迎光临 · 模拟购物任务")
+    step_caption(1, total_steps(), "任务说明")
+    if exp in ("exp1", "exp2"):
+        task = GOAL_TEXT[goal]
+    elif exp == "exp3a":
+        task = ("您计划进行一次户外徒步，需要选购一个随身背包："
+                "要求轻便、防泼水、容量适中。请浏览系统推荐并做出选择。")
+    else:
+        task = ("您正在随意浏览居家好物，没有特定购买目标。"
+                "请浏览系统推荐，看看是否有打动您的商品，并做出选择。")
+    st.markdown(f'<div class="task-box">{task}</div>', unsafe_allow_html=True)
+    st.write("")
+    st.markdown("流程：查看您的偏好档案 → 浏览系统推荐 → 做出选择 → 返回问卷继续作答。"
+                "全程约 2–3 分钟，选择将被匿名记录，仅用于学术研究。")
+    if st.button("开始购物任务", type="primary", width="stretch"):
+        goto("style" if exp == "exp1" else "baseline")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+# ---------------- 实验一：偏好风格自选 ----------------
+if page == "style":
+    shop_header("选择您喜欢的风格")
+    step_caption(2, total_steps(), "偏好选择")
+    st.markdown("下面两种居家风格，您更喜欢哪一种？请选择后查看对应的商品示例。")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**风格 A · 极简北欧**")
+        st.caption("极简素雅、低饱和、实用居家")
+        show_image("P001")
+        if st.button("我更喜欢风格 A", width="stretch"):
+            st.session_state.style = "A"
+            log_event(pid, "style_choice", style="A")
+            goto("baseline")
+    with c2:
+        st.markdown("**风格 B · 波普艺术**")
+        st.caption("高饱和、撞色、艺术图案")
+        show_image("P005")
+        if st.button("我更喜欢风格 B", width="stretch"):
+            st.session_state.style = "B"
+            log_event(pid, "style_choice", style="B")
+            goto("baseline")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+# ---------------- 偏好基线页 ----------------
+if page == "baseline":
+    step = 3 if exp == "exp1" else 2
+    if exp == "exp1":
+        style = st.session_state.style
+        shop_header("您的偏好档案")
+        step_caption(step, total_steps(), "偏好商品示例")
+        st.markdown(f"根据您选择的**风格 {'A（极简北欧）' if style == 'A' else 'B（波普艺术）'}**，"
+                    "以下是该风格的代表商品：")
+        ids = EXP1_BASELINE[style]
+        for row in range(2):
+            cols = st.columns(2)
+            for col, pid_ in zip(cols, ids[row * 2:row * 2 + 2]):
+                with col:
+                    product_card(pid_)
+    elif exp == "exp2":
+        shop_header("您的历史订单")
+        step_caption(step, total_steps(), "过去一年的购买记录")
+        st.markdown("以下是您在过去一年购买的 5 笔居家用品订单：")
+        for i, pid_ in enumerate(EXP2_ORDERS, 1):
+            with st.container(border=True):
+                c1, c2 = st.columns([1, 2.2])
+                with c1:
+                    show_image(pid_, height=110)
+                with c2:
+                    name, desc = PRODUCTS[pid_]
+                    st.markdown(f'<div class="order-title">订单 {i} '
+                                f'<span class="order-status">已完成</span></div>',
+                                unsafe_allow_html=True)
+                    st.markdown(f'<div class="p-name">{name}</div>', unsafe_allow_html=True)
+                    st.markdown(f'<div class="p-desc">{desc}</div>', unsafe_allow_html=True)
+    elif exp == "exp3a":
+        shop_header("您的装备偏好档案")
+        step_caption(step, total_steps(), "既有装备偏好")
+        st.markdown('<div class="task-box">徒步任务：选购一个<b>轻便、防泼水、容量适中</b>的随身背包。'
+                    '<br>您的既有装备偏好：过去一年购买的户外背包均为<b>传统双肩背包款式</b>。</div>',
+                    unsafe_allow_html=True)
+        st.write("")
+        product_card("P018", badge="您过往购买的背包款式")
+    else:
+        shop_header("您的偏好档案")
+        step_caption(step, total_steps(), "过去一年购买的居家用品")
+        st.markdown("过去一年您购买了以下居家用品（极简纯白、原木素雅风格）：")
+        cols = st.columns(3)
+        for col, pid_ in zip(cols, EXP3B_ARCHIVE):
+            with col:
+                product_card(pid_)
+    st.write("")
+    if st.button("查看系统为我推荐的商品", type="primary", width="stretch"):
+        goto("spoiler" if exp == "exp3b" and surprise == "spoiler" else "recommend")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+# ---------------- 实验三B：提前剧透（信息流预告广告） ----------------
+if page == "spoiler":
+    shop_header("好物信息流")
+    step_caption(3, total_steps(), "浏览推荐预告")
+    product_id = stimulus_product(exp, cond, None)
+    st.markdown('<div class="feed-tag">赞助 · 好物预告</div>', unsafe_allow_html=True)
+    product_card(product_id, two_images=True)
+    st.caption("以上为平台信息流预告内容，仅客观介绍商品外观、材质与功能。")
+    if st.button("继续浏览", type="primary", width="stretch"):
+        goto("recommend")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+# ---------------- 推荐页 ----------------
+if page == "recommend":
+    shop_header("为您精选")
+    step = total_steps()
+    step_caption(step, total_steps(), "浏览推荐并做出选择")
+    style = st.session_state.get("style")
+    product_id = stimulus_product(exp, cond, style)
+    product_card(product_id, two_images=True, badge=REC_BADGE)
+
+    if exp == "exp3a" and info == "diagnostic":
+        dims = DIAGNOSTIC_INFO[product_id]
+        rows = "".join(
+            f'<div class="diag-row"><span class="diag-dim">{k}</span>'
+            f'<span class="diag-val">{v if v is not None else "待核验"}</span></div>'
+            for k, v in dims.items())
+        st.markdown(f'<div class="diag-box"><div class="diag-title">需求匹配度解析</div>'
+                    f'{rows}</div>', unsafe_allow_html=True)
+
+    st.write("")
+    c1, c2 = st.columns(2)
+    choose = c1.button("选择该商品", type="primary", width="stretch")
+    skip = c2.button("暂不选择", width="stretch")
+    if choose or skip:
+        decision = "choose" if choose else "skip"
+        rec_view = round(time.time() - st.session_state.get("rec_ts", time.time()), 1)
+        total_view = round(time.time() - st.session_state.get("start_ts", time.time()), 1)
+        log_event(pid, "decision", exp=exp, cond=cond, goal=goal, info=info,
+                  surprise=surprise, style=style, product_id=product_id,
+                  decision=decision, rec_view_seconds=rec_view,
+                  total_view_seconds=total_view)
+        st.session_state.decision = decision
+        st.session_state.rec_view = rec_view
+        st.session_state.total_view = total_view
+        goto("done")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
+
+# ---------------- 完成页 ----------------
+if page == "done":
+    shop_header("任务完成")
+    decision = st.session_state.get("decision", "choose")
+    if decision == "choose":
+        st.success("您选择的商品已记录，感谢您的参与！请返回问卷继续作答。")
+    else:
+        st.info("您的浏览结果已记录，感谢您的参与！请返回问卷继续作答。")
+    url = return_url(decision)
+    if url:
+        st.link_button("返回问卷继续作答", url, type="primary", width="stretch")
+    else:
+        st.warning("问卷返回链接尚未配置：请研究者填写 QUESTIONNAIRE_URLS，"
+                   "或在跳转链接中加入 ret 参数。")
+    st.markdown(FOOTER, unsafe_allow_html=True)
+    st.stop()
