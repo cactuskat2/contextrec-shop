@@ -24,6 +24,8 @@ URL 参数模板（问卷各分组分别使用对应链接）：
 import json
 import re
 import time
+import base64
+import functools
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlparse, parse_qsl, urlunparse
@@ -185,6 +187,14 @@ def placeholder_html(name: str, height: int = 150):
             f'{name}<br>（图片待补充）</div>')
 
 
+@functools.lru_cache(maxsize=1)
+def hero_datauri() -> str:
+    path = BASE_DIR / "assets" / "hero.jpg"
+    if not path.exists():
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()
+
+
 def show_image(product_id: str, second: bool = False, height: int = 150):
     img = find_image(product_id, second)
     if img is not None:
@@ -220,8 +230,11 @@ def product_card(product_id: str, two_images: bool = False, badge: str | None = 
 
 
 def shop_header(subtitle: str):
+    icon = ('<svg viewBox="0 0 24 24" fill="none" stroke="#9A6A3F" stroke-width="1.8" '
+            'stroke-linecap="round" stroke-linejoin="round">'
+            '<path d="M6 8h12l-1 12H7L6 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>')
     st.markdown(
-        f'<div class="shop-header"><span class="shop-logo">优选生活</span>'
+        f'<div class="shop-header"><span class="shop-logo">{icon}优选生活</span>'
         f'<span class="shop-sub">{subtitle}</span></div>',
         unsafe_allow_html=True)
 
@@ -233,37 +246,121 @@ def step_caption(step: int, total: int, label: str):
 
 CSS = """
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap');
 #MainMenu, header[data-testid="stHeader"], footer,
 div[data-testid="stToolbar"], div[data-testid="stDecoration"] {visibility:hidden; height:0;}
-.block-container {max-width: 900px; padding-top: 1.2rem; padding-bottom: 3rem;}
-.shop-header {display:flex; align-items:baseline; gap:12px; padding:10px 4px 14px 4px;
-  border-bottom:2px solid #FF6B35; margin-bottom:18px;}
-.shop-logo {font-size:26px; font-weight:800; color:#FF6B35; letter-spacing:2px;}
-.shop-sub {font-size:14px; color:#8a8f99;}
-.step-bar {font-size:13px; color:#8a8f99; margin-bottom:10px;}
-div[data-testid="stVerticalBlockBorderWrapper"] {border-radius:14px; border-color:#eceef2;
-  box-shadow:0 1px 4px rgba(20,24,40,.05); transition:box-shadow .15s;}
-div[data-testid="stVerticalBlockBorderWrapper"]:hover {box-shadow:0 4px 14px rgba(20,24,40,.10);}
-.p-name {font-weight:700; font-size:16px; margin-top:8px; color:#26272b;}
-.p-desc {font-size:13.5px; color:#6b7280; margin-top:4px; line-height:1.6;}
-.p-price {font-size:20px; font-weight:800; color:#FF5000; margin-top:6px;}
-.p-badge {display:inline-block; font-size:12px; color:#FF6B35; background:#FFF3EC;
-  border:1px solid #FFD9C7; border-radius:999px; padding:3px 10px; margin-top:8px;}
-.img-placeholder {background:#f4f5f7; border-radius:10px; display:flex; align-items:center;
-  justify-content:center; text-align:center; color:#9aa0aa; font-size:13px; padding:10px;}
-.order-status {font-size:12px; color:#22a06b; background:#e9f7f1; border-radius:999px;
-  padding:2px 10px; display:inline-block;}
-.order-title {font-size:13px; color:#8a8f99;}
-.feed-tag {font-size:12px; color:#8a8f99; margin-bottom:4px;}
-.diag-box {background:#F7F8FA; border-radius:12px; padding:14px 16px; margin-top:10px;}
-.diag-title {font-weight:700; font-size:15px; margin-bottom:8px; color:#26272b;}
-.diag-row {display:flex; justify-content:space-between; font-size:13.5px;
-  padding:6px 0; border-bottom:1px dashed #e5e7eb;}
-.diag-dim {color:#6b7280;} .diag-val {color:#26272b; font-weight:600;}
-.task-box {background:#FFF8F3; border:1px solid #FFE3D1; border-radius:12px;
-  padding:14px 16px; font-size:14.5px; color:#5b4636; line-height:1.7;}
-.stButton > button {border-radius:10px; font-weight:600;}
-.footer-note {font-size:12px; color:#b0b5bd; text-align:center; margin-top:26px;}
+:root {
+  --cream:#FAF6EF; --card:#FFFDF8; --beige:#F3EBDD; --beige-deep:#EADFCB;
+  --caramel:#B07D4F; --caramel-deep:#9A6A3F; --caramel-dark:#8F5F35;
+  --sage:#8FA98C; --sage-deep:#6E8B6A; --sage-bg:#EEF3EA;
+  --peach:#F6D9C4; --peach-deep:#E8B79A; --peach-bg:#FBEFE4;
+  --gold:#C9A86A; --ink:#4A3F35; --muted:#9A8C7A; --line:#EADFCB;
+}
+html, body, .stApp, [data-testid="stAppViewContainer"] {
+  font-family:'Noto Sans SC',-apple-system,'Segoe UI',sans-serif; color:var(--ink);
+}
+.stApp {
+  background:
+    radial-gradient(1200px 600px at 15% -5%, #FFFDF8 0%, rgba(255,253,248,0) 55%),
+    radial-gradient(900px 500px at 100% 0%, #FBEFE4 0%, rgba(251,239,228,0) 50%),
+    linear-gradient(180deg,#FAF6EF 0%,#F5EEE2 100%);
+  background-attachment:fixed;
+}
+.block-container {max-width:880px; padding-top:1.4rem; padding-bottom:3rem;}
+.stMarkdown p, .stMarkdown li {color:var(--ink);}
+/* 顶部品牌栏 */
+.shop-header {display:flex; align-items:center; gap:12px; padding:6px 2px 16px 2px;
+  margin-bottom:20px; position:relative;}
+.shop-header::after {content:""; position:absolute; left:0; bottom:0; height:3px; width:100%;
+  border-radius:3px; background:linear-gradient(90deg,var(--caramel) 0%,var(--gold) 45%,rgba(201,168,106,0) 100%);}
+.shop-logo {display:inline-flex; align-items:center; gap:9px; font-size:27px; font-weight:900;
+  color:var(--caramel-deep); letter-spacing:3px;}
+.shop-logo svg {width:26px; height:26px;}
+.shop-sub {font-size:14px; color:var(--muted); font-weight:500; letter-spacing:.5px;}
+/* 步骤胶囊 */
+.step-bar {display:inline-block; font-size:12.5px; color:var(--sage-deep); font-weight:600;
+  background:var(--sage-bg); border:1px solid #DCE7D6; border-radius:999px;
+  padding:4px 14px; margin-bottom:14px; letter-spacing:.5px;}
+/* 欢迎页横幅 */
+.hero-wrap {border-radius:22px; overflow:hidden; margin:6px 0 18px 0;
+  box-shadow:0 14px 34px rgba(176,125,79,.20); border:1px solid var(--beige-deep);}
+.hero-wrap img {display:block; width:100%; height:auto;}
+/* 卡片：柔和圆角 + 悬浮 */
+div[data-testid="stVerticalBlockBorderWrapper"] {
+  background:var(--card); border:1px solid var(--line); border-radius:20px;
+  box-shadow:0 2px 6px rgba(74,63,53,.05), 0 10px 24px rgba(176,125,79,.07);
+  transition:transform .18s ease, box-shadow .18s ease; padding:6px;}
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+  transform:translateY(-3px);
+  box-shadow:0 6px 14px rgba(74,63,53,.08), 0 20px 40px rgba(176,125,79,.16);}
+div[data-testid="stImage"] img {border-radius:14px;}
+.p-name {font-weight:700; font-size:16.5px; margin-top:10px; color:var(--ink); letter-spacing:.3px;}
+.p-desc {font-size:13.5px; color:var(--muted); margin-top:5px; line-height:1.7;}
+.p-price {font-size:22px; font-weight:900; margin-top:8px;
+  color:var(--caramel-deep); letter-spacing:.5px;}
+.p-price::first-letter {font-size:15px;}
+.p-badge {display:inline-block; font-size:12px; color:var(--sage-deep); font-weight:600;
+  background:var(--sage-bg); border:1px solid #DCE7D6; border-radius:999px;
+  padding:4px 12px; margin-top:10px;}
+.img-placeholder {background:linear-gradient(135deg,#F3EBDD 0%,#EADFCB 100%);
+  border:1.5px dashed #D8C7AC; border-radius:14px; display:flex; align-items:center;
+  justify-content:center; text-align:center; color:#A8977F; font-size:13px; padding:12px; line-height:1.7;}
+.order-status {font-size:12px; color:var(--sage-deep); font-weight:600; background:var(--sage-bg);
+  border:1px solid #DCE7D6; border-radius:999px; padding:2px 11px; display:inline-block;}
+.order-title {font-size:13px; color:var(--muted); font-weight:500;}
+.feed-tag {display:inline-block; font-size:12px; color:#B58A5A; font-weight:600;
+  background:var(--peach-bg); border:1px solid var(--peach); border-radius:999px;
+  padding:3px 12px; margin-bottom:8px;}
+/* 诊断解析：磨砂米色玻璃 */
+.diag-box {background:rgba(243,235,221,.65); backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px); border:1px solid var(--beige-deep);
+  border-left:4px solid var(--gold); border-radius:16px; padding:16px 18px; margin-top:12px;}
+.diag-title {font-weight:900; font-size:15.5px; margin-bottom:10px; color:var(--caramel-deep);
+  letter-spacing:.5px;}
+.diag-row {display:flex; justify-content:space-between; gap:16px; font-size:13.5px;
+  padding:8px 0; border-bottom:1px dashed #E0D2BA;}
+.diag-row:last-child {border-bottom:none;}
+.diag-dim {color:var(--muted); flex-shrink:0;} .diag-val {color:var(--ink); font-weight:600; text-align:right;}
+/* 任务说明：柔和蜜桃 */
+.task-box {background:linear-gradient(135deg,#FBEFE4 0%,#F6D9C4 100%);
+  border:1px solid var(--peach-deep); border-radius:18px; padding:16px 18px;
+  font-size:14.5px; color:#6B5340; line-height:1.8; box-shadow:0 6px 16px rgba(232,183,154,.18);}
+/* 按钮：轻微立体 + 自然阴影 */
+.stButton > button, .stLinkButton a, div[data-testid="stFormSubmitButton"] button {
+  border-radius:14px; font-weight:700; letter-spacing:1px; font-family:'Noto Sans SC',sans-serif;
+  border:1px solid var(--beige-deep); transition:transform .12s ease, box-shadow .12s ease, filter .12s ease;}
+.stButton > button[kind="secondary"], .stButton > button[data-testid="stBaseButton-secondary"] {
+  background:var(--card); color:var(--caramel-deep); border-color:var(--beige-deep);
+  box-shadow:0 2px 0 rgba(154,106,63,.10), 0 6px 14px rgba(176,125,79,.10);}
+.stButton > button[kind="primary"], .stButton > button[data-testid="stBaseButton-primary"],
+.stLinkButton a[kind="primary"], .stLinkButton a[data-testid="stBaseLinkButton-primary"] {
+  background:linear-gradient(180deg,#C08A57 0%,#B07D4F 55%,#A06E40 100%);
+  color:#FFF8EE; border-color:var(--caramel-dark);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.35), 0 3px 0 var(--caramel-dark), 0 10px 20px rgba(176,125,79,.28);}
+.stButton > button[kind="primary"]:hover, .stButton > button[data-testid="stBaseButton-primary"]:hover,
+.stLinkButton a[kind="primary"]:hover {
+  transform:translateY(-2px); filter:brightness(1.05); color:#FFF8EE;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.4), 0 5px 0 var(--caramel-dark), 0 16px 28px rgba(176,125,79,.34);}
+.stButton > button[kind="primary"]:active, .stButton > button[data-testid="stBaseButton-primary"]:active {
+  transform:translateY(1px); box-shadow:inset 0 1px 0 rgba(255,255,255,.3), 0 1px 0 var(--caramel-dark), 0 4px 10px rgba(176,125,79,.24);}
+.stButton > button[kind="primary"] p, .stButton > button[kind="primary"] span,
+.stButton > button[data-testid="stBaseButton-primary"] p,
+.stLinkButton a[kind="primary"] p, .stLinkButton a[kind="primary"] span {color:#FFF8EE;}
+.stButton > button[kind="secondary"]:hover {transform:translateY(-2px); border-color:var(--caramel);
+  box-shadow:0 4px 0 rgba(154,106,63,.12), 0 12px 22px rgba(176,125,79,.16);}
+/* 弹窗 / 展开器：半透明磨砂玻璃 */
+div[data-testid="stDialog"] {background:rgba(74,63,53,.28); backdrop-filter:blur(3px);}
+div[data-testid="stDialog"] > div {background:rgba(255,253,248,.78);
+  backdrop-filter:blur(16px) saturate(1.1); -webkit-backdrop-filter:blur(16px) saturate(1.1);
+  border:1px solid rgba(234,223,203,.9); border-radius:22px; box-shadow:0 24px 64px rgba(74,63,53,.28);}
+div[data-testid="stExpander"] details {background:rgba(255,253,248,.6);
+  backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+  border:1px solid var(--line); border-radius:16px;}
+div[data-testid="stExpander"] summary {color:var(--caramel-deep); font-weight:600;}
+div[data-testid="stExpander"] summary:hover {color:var(--caramel);}
+/* 提示条 */
+div[data-testid="stAlert"] {border-radius:14px; border:1px solid var(--beige-deep);}
+.footer-note {font-size:12px; color:#B6A892; text-align:center; margin-top:28px; line-height:1.7;}
 </style>
 """
 
@@ -390,6 +487,10 @@ page = st.session_state.page
 # ---------------- 欢迎页 ----------------
 if page == "welcome":
     shop_header("欢迎光临 · 模拟购物任务")
+    hero = hero_datauri()
+    if hero:
+        st.markdown(f'<div class="hero-wrap"><img src="{hero}" alt="优选生活"/></div>',
+                    unsafe_allow_html=True)
     step_caption(1, total_steps(), "任务说明")
     if exp in ("exp1", "exp2"):
         task = GOAL_TEXT[goal]
