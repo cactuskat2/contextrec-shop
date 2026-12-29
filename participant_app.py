@@ -10,8 +10,10 @@
 运行：streamlit run participant_app.py
 
 URL 参数模板（问卷各分组分别使用对应链接）：
-  实验一   ?exp=exp1&cond=low|high&goal=goal|explore&pid=被试ID
-  实验二   ?exp=exp2&cond=low|high&goal=goal|explore&pid=被试ID
+  实验一   ?exp=exp1&cond=low&style=A|B&pid=被试ID
+           （只操纵一致性，固定目标导向；style 由问卷风格选择题传入，系统内不再自选）
+  实验二   ?exp=exp2&cond=high&pid=被试ID
+           （只操纵一致性，固定探索性浏览）
   实验三A  ?exp=exp3a&cond=low|high&info=control|diagnostic&pid=被试ID
   实验三B  ?exp=exp3b&cond=low|high&surprise=natural|spoiler&pid=被试ID
   可选     &ret=问卷返回链接（https:// 开头，覆盖下方默认配置）
@@ -27,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlparse, parse_qsl, urlunparse
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_DIR = BASE_DIR / "data" / "product_images"
@@ -49,16 +52,25 @@ QUESTIONNAIRE_URLS = {
 PRICES = {
     "P009": None, "P010": None,
     "P016": 169, "P017": 169,
-    "P018": None, "P019": None,
-    "P020": None,
+    "P018": 399, "P019": 399,
+    "P020": 129,
 }
 
-# 实验三A「需求匹配度解析」四维度参数。
+# 实验三A「需求匹配度解析」四维度参数（与见数问卷 41273418585 条件C/D 文案一致）。
 # 红线：必须按最终选定商品的真实核验属性填写，不得编造；None 显示“待核验”。
 DIAGNOSTIC_INFO = {
-    "P018": {"防泼水": None, "自重": None, "容量": None, "携带方式": "双肩背负"},
-    "P019": {"防泼水": None, "自重": None, "容量": None, "携带方式": "斜挎/胸挂，可变形组合"},
+    "P018": {"防泼水": "防泼水再生尼龙面料，接缝压胶处理，可应对短时小雨",
+             "自重": "约590克",
+             "容量": "20升（主仓15升，外挂扩展5升）",
+             "携带方式": "双肩背负，配有可调节肩带、胸带与悬挂式背板"},
+    "P019": {"防泼水": "防泼水面料，可应对短时小雨",
+             "自重": "约480克",
+             "容量": "约12升",
+             "携带方式": "支持斜挎、胸挂与单肩背负，磁吸模块可拆卸重组"},
 }
+DIAG_INTRO = ("根据本次单日轻量化徒步的需求，您可以重点关注商品的防泼水表现、自重、"
+              "容量和携带方式。该商品的相关参数为：")
+DIAG_OUTRO = "这些信息可帮助您判断商品是否符合本次任务要求。"
 
 # ======================================================================
 # 刺激材料（文字取自《实验材料配图审核版 v1.2》）
@@ -90,7 +102,23 @@ PRODUCTS = {
 EXP1_BASELINE = {"A": ["P001", "P002", "P003", "P004"],
                  "B": ["P005", "P006", "P007", "P008"]}
 EXP2_ORDERS = ["P011", "P012", "P013", "P014", "P015"]
-EXP3B_ARCHIVE = ["P001", "P002", "P003"]
+# 实验三B 偏好档案（与见数问卷 41273418638 一致：纯白马克杯/原木笔筒/素色抱枕）
+EXP3B_ARCHIVE = [("P001", "纯白马克杯"), ("P002", "原木笔筒"), ("P003", "素色抱枕")]
+
+# 实验三B 刺激卡片（与见数问卷 41273418638 条件A–D 文案一致）
+EXP3B_STIMULUS = {
+    "low": {"image": "P009", "name": "北欧极简磨砂玻璃冷水壶",
+            "desc": "简洁磨砂玻璃外观，低饱和度设计，日常实用性。", "price": 129},
+    "high": {"image": "P020", "name": "磁吸悬浮月球造型香薰扩香器",
+             "desc": "月球造型与磁吸悬浮视觉设计，外观新颖，属于居家生活用品。", "price": 129},
+}
+# 实验三B 提前剧透文案（与问卷条件C/D「商品信息预告」逐字一致，纯文字无图）
+SPOILER_TEXT = {
+    "low": "北欧极简磨砂玻璃冷水壶：磨砂玻璃材质，低饱和度哑光质感；简洁圆柱壶身造型，"
+           "无多余装饰；大容量设计，适合日常居家饮水与冷泡茶使用。",
+    "high": "磁吸悬浮月球造型香薰扩香器：月球造型主体，磁吸悬浮式设计；搭配香薰精油扩香功能；"
+            "可作为居家桌面装饰与氛围灯使用。",
+}
 
 GOAL_TEXT = {
     "goal": "您本次带有明确的购物任务：请为家中挑选一件符合需求的实用好物，并做出选择。",
@@ -98,6 +126,8 @@ GOAL_TEXT = {
 }
 
 REC_BADGE = "平台精选推荐 · 该商品由系统根据您的偏好画像生成"
+REC_BADGE_3B = "猜你喜欢 · 该商品由系统根据您的偏好画像生成"
+REC_INTRO = "以下商品由平台根据您的偏好画像生成，请您阅读商品信息并想象自己正在浏览该推荐页面。"
 
 
 def stimulus_product(exp: str, cond: str, style: str | None) -> str:
@@ -164,8 +194,14 @@ def show_image(product_id: str, second: bool = False, height: int = 150):
                     unsafe_allow_html=True)
 
 
-def product_card(product_id: str, two_images: bool = False, badge: str | None = None):
+def product_card(product_id: str, two_images: bool = False, badge: str | None = None,
+                 stimulus: dict | None = None, name_override: str | None = None):
     name, desc = PRODUCTS[product_id]
+    price = PRICES.get(product_id)
+    if stimulus is not None:
+        name, desc, price = stimulus["name"], stimulus["desc"], stimulus["price"]
+    if name_override is not None:
+        name = name_override
     with st.container(border=True):
         if two_images:
             c1, c2 = st.columns(2)
@@ -177,7 +213,6 @@ def product_card(product_id: str, two_images: bool = False, badge: str | None = 
             show_image(product_id)
         st.markdown(f'<div class="p-name">{name}</div>', unsafe_allow_html=True)
         st.markdown(f'<div class="p-desc">{desc}</div>', unsafe_allow_html=True)
-        price = PRICES.get(product_id)
         if price is not None:
             st.markdown(f'<div class="p-price">¥{price}</div>', unsafe_allow_html=True)
         if badge:
@@ -248,8 +283,14 @@ exp = qp.get("exp", "")
 cond = qp.get("cond", "")
 pid = qp.get("pid", "")
 goal = qp.get("goal", "")
+# 实验一固定目标导向、实验二固定探索性：只操纵一致性，不操纵购物目标
+if exp == "exp1":
+    goal = "goal"
+elif exp == "exp2":
+    goal = "explore"
 info = qp.get("info", "")
 surprise = qp.get("surprise", "")
+style = qp.get("style", "")
 ret = qp.get("ret", "")
 
 EXP_NAMES = {"exp1": "实验一", "exp2": "实验二", "exp3a": "实验三A", "exp3b": "实验三B"}
@@ -262,8 +303,8 @@ def params_valid() -> str | None:
         return "缺少或无效的 cond 参数（low / high）"
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", pid or ""):
         return "缺少或无效的 pid 参数（被试ID，仅限字母/数字/下划线/连字符）"
-    if exp in ("exp1", "exp2") and goal not in ("goal", "explore"):
-        return "缺少或无效的 goal 参数（goal / explore）"
+    if exp == "exp1" and style not in ("A", "B"):
+        return "缺少或无效的 style 参数（A / B，由问卷风格选择题传入）"
     if exp == "exp3a" and info not in ("control", "diagnostic"):
         return "缺少或无效的 info 参数（control / diagnostic）"
     if exp == "exp3b" and surprise not in ("natural", "spoiler"):
@@ -279,14 +320,16 @@ def researcher_help(error: str):
     st.markdown("本页面向研究者：被试必须通过问卷分组跳转链接进入。各实验链接模板如下，"
                 "把 `被试ID` 换成问卷平台传递的唯一编号：")
     templates = {
-        "实验一": "?exp=exp1&cond=low&goal=goal&pid=TEST001",
-        "实验二": "?exp=exp2&cond=low&goal=goal&pid=TEST001",
+        "实验一": "?exp=exp1&cond=low&style=A&pid=TEST001",
+        "实验二": "?exp=exp2&cond=high&pid=TEST001",
         "实验三A": "?exp=exp3a&cond=low&info=control&pid=TEST001",
         "实验三B": "?exp=exp3b&cond=low&surprise=natural&pid=TEST001",
     }
     for name, t in templates.items():
         st.markdown(f"- **{name}**：`{t}`　[点此预览]({t})")
-    st.caption("cond=low/high 为不一致性条件；goal=goal/explore 为购物目标；"
+    st.caption("cond=low/high 为不一致性条件（实验一收 low、实验二收 high）；"
+               "实验一固定目标导向、实验二固定探索性，无需 goal 参数；"
+               "style=A/B 为实验一问卷中选定的偏好风格；"
                "info=control/diagnostic 为诊断性干预；surprise=natural/spoiler 为剧透干预。"
                "完整组合清单见《部署指南.md》。")
     st.stop()
@@ -296,9 +339,9 @@ err = params_valid()
 if err:
     researcher_help(err)
 
-cond_key = (pid, exp, cond, goal, info, surprise)
+cond_key = (pid, exp, cond, goal, info, surprise, style)
 if st.session_state.get("cond_key") != cond_key:
-    for k in ("cond_key", "page", "style", "start_ts", "rec_ts", "decision"):
+    for k in ("cond_key", "page", "start_ts", "rec_ts", "decision"):
         st.session_state.pop(k, None)
     st.session_state.cond_key = cond_key
 
@@ -311,7 +354,7 @@ if "page" not in st.session_state:
         st.session_state.page = "welcome"
         st.session_state.start_ts = time.time()
         log_event(pid, "enter", exp=exp, cond=cond, goal=goal, info=info,
-                  surprise=surprise)
+                  surprise=surprise, style=style)
 
 
 def goto(page: str):
@@ -324,8 +367,6 @@ def goto(page: str):
 
 def total_steps() -> int:
     n = 3  # welcome + baseline + recommend
-    if exp == "exp1":
-        n += 1  # 风格自选
     if exp == "exp3b" and surprise == "spoiler":
         n += 1
     return n
@@ -353,53 +394,28 @@ if page == "welcome":
     if exp in ("exp1", "exp2"):
         task = GOAL_TEXT[goal]
     elif exp == "exp3a":
-        task = ("您计划进行一次户外徒步，需要选购一个随身背包："
-                "要求轻便、防泼水、容量适中。请浏览系统推荐并做出选择。")
+        task = ("假设您下周要参加一次重要的户外徒步活动，现在需要立刻在购物App上购买一款"
+                "轻便、防泼水且容量适中的随身背包。您时间较紧，希望快速选出最符合要求的产品。")
     else:
-        task = ("您正在随意浏览居家好物，没有特定购买目标。"
-                "请浏览系统推荐，看看是否有打动您的商品，并做出选择。")
+        task = ("假设今天是周末下午，您刚忙完手头的事情，正在生活方式App上随意浏览。"
+                "您目前没有任何具体的购物清单或急需购买的东西，"
+                "只是想看看有什么新鲜、有趣、能带来生活灵感的好物。")
     st.markdown(f'<div class="task-box">{task}</div>', unsafe_allow_html=True)
     st.write("")
     st.markdown("流程：查看您的偏好档案 → 浏览系统推荐 → 做出选择 → 返回问卷继续作答。"
                 "全程约 2–3 分钟，选择将被匿名记录，仅用于学术研究。")
     if st.button("开始购物任务", type="primary", width="stretch"):
-        goto("style" if exp == "exp1" else "baseline")
-    st.markdown(FOOTER, unsafe_allow_html=True)
-    st.stop()
-
-# ---------------- 实验一：偏好风格自选 ----------------
-if page == "style":
-    shop_header("选择您喜欢的风格")
-    step_caption(2, total_steps(), "偏好选择")
-    st.markdown("下面两种居家风格，您更喜欢哪一种？请选择后查看对应的商品示例。")
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**风格 A · 极简北欧**")
-        st.caption("极简素雅、低饱和、实用居家")
-        show_image("P001")
-        if st.button("我更喜欢风格 A", width="stretch"):
-            st.session_state.style = "A"
-            log_event(pid, "style_choice", style="A")
-            goto("baseline")
-    with c2:
-        st.markdown("**风格 B · 波普艺术**")
-        st.caption("高饱和、撞色、艺术图案")
-        show_image("P005")
-        if st.button("我更喜欢风格 B", width="stretch"):
-            st.session_state.style = "B"
-            log_event(pid, "style_choice", style="B")
-            goto("baseline")
+        goto("baseline")
     st.markdown(FOOTER, unsafe_allow_html=True)
     st.stop()
 
 # ---------------- 偏好基线页 ----------------
 if page == "baseline":
-    step = 3 if exp == "exp1" else 2
+    step = 2
     if exp == "exp1":
-        style = st.session_state.style
         shop_header("您的偏好档案")
         step_caption(step, total_steps(), "偏好商品示例")
-        st.markdown(f"根据您选择的**风格 {'A（极简北欧）' if style == 'A' else 'B（波普艺术）'}**，"
+        st.markdown(f"根据您在问卷中选择的**风格 {'A（极简北欧）' if style == 'A' else 'B（波普艺术）'}**，"
                     "以下是该风格的代表商品：")
         ids = EXP1_BASELINE[style]
         for row in range(2):
@@ -427,32 +443,34 @@ if page == "baseline":
         shop_header("您的装备偏好档案")
         step_caption(step, total_steps(), "既有装备偏好")
         st.markdown('<div class="task-box">徒步任务：选购一个<b>轻便、防泼水、容量适中</b>的随身背包。'
-                    '<br>您的既有装备偏好：过去一年购买的户外背包均为<b>传统双肩背包款式</b>。</div>',
+                    '<br>您过去一年购买的户外装备均为<b>传统双肩背包款式</b>。</div>',
                     unsafe_allow_html=True)
         st.write("")
         product_card("P018", badge="您过往购买的背包款式")
     else:
         shop_header("您的偏好档案")
         step_caption(step, total_steps(), "过去一年购买的居家用品")
-        st.markdown("过去一年您购买了以下居家用品（极简纯白、原木素雅风格）：")
+        st.markdown("您过去一年购买的居家用品均为**极简纯白、原木素雅风格**：")
         cols = st.columns(3)
-        for col, pid_ in zip(cols, EXP3B_ARCHIVE):
+        for col, (pid_, name_) in zip(cols, EXP3B_ARCHIVE):
             with col:
-                product_card(pid_)
+                product_card(pid_, name_override=name_)
     st.write("")
     if st.button("查看系统为我推荐的商品", type="primary", width="stretch"):
         goto("spoiler" if exp == "exp3b" and surprise == "spoiler" else "recommend")
     st.markdown(FOOTER, unsafe_allow_html=True)
     st.stop()
 
-# ---------------- 实验三B：提前剧透（信息流预告广告） ----------------
+# ---------------- 实验三B：提前剧透（信息流预告，纯文字与问卷一致） ----------------
 if page == "spoiler":
     shop_header("好物信息流")
     step_caption(3, total_steps(), "浏览推荐预告")
-    product_id = stimulus_product(exp, cond, None)
-    st.markdown('<div class="feed-tag">赞助 · 好物预告</div>', unsafe_allow_html=True)
-    product_card(product_id, two_images=True)
-    st.caption("以上为平台信息流预告内容，仅客观介绍商品外观、材质与功能。")
+    st.markdown("**商品信息预告**")
+    st.markdown("浏览过程中，App向您推送了一条好物预告：")
+    with st.container(border=True):
+        st.markdown('<div class="feed-tag">好物预告 · 推广</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="p-desc" style="font-size:14.5px;">{SPOILER_TEXT[cond]}</div>',
+                    unsafe_allow_html=True)
     if st.button("继续浏览", type="primary", width="stretch"):
         goto("recommend")
     st.markdown(FOOTER, unsafe_allow_html=True)
@@ -460,12 +478,17 @@ if page == "spoiler":
 
 # ---------------- 推荐页 ----------------
 if page == "recommend":
-    shop_header("为您精选")
+    shop_header("猜你喜欢" if exp == "exp3b" else "为您精选")
     step = total_steps()
     step_caption(step, total_steps(), "浏览推荐并做出选择")
-    style = st.session_state.get("style")
     product_id = stimulus_product(exp, cond, style)
-    product_card(product_id, two_images=True, badge=REC_BADGE)
+    if exp in ("exp3a", "exp3b"):
+        st.markdown(REC_INTRO)
+    if exp == "exp3b":
+        product_card(product_id, two_images=True, badge=REC_BADGE_3B,
+                     stimulus=EXP3B_STIMULUS[cond])
+    else:
+        product_card(product_id, two_images=True, badge=REC_BADGE)
 
     if exp == "exp3a" and info == "diagnostic":
         dims = DIAGNOSTIC_INFO[product_id]
@@ -474,7 +497,9 @@ if page == "recommend":
             f'<span class="diag-val">{v if v is not None else "待核验"}</span></div>'
             for k, v in dims.items())
         st.markdown(f'<div class="diag-box"><div class="diag-title">需求匹配度解析</div>'
-                    f'{rows}</div>', unsafe_allow_html=True)
+                    f'<div class="p-desc">{DIAG_INTRO}</div>{rows}'
+                    f'<div class="p-desc" style="margin-top:8px;">{DIAG_OUTRO}</div></div>',
+                    unsafe_allow_html=True)
 
     st.write("")
     c1, c2 = st.columns(2)
@@ -503,11 +528,33 @@ if page == "done":
         st.success("您选择的商品已记录，感谢您的参与！请返回问卷继续作答。")
     else:
         st.info("您的浏览结果已记录，感谢您的参与！请返回问卷继续作答。")
+
+    rec_view = st.session_state.get("rec_view", "")
+    total_view = st.session_state.get("total_view", "")
+    payload = {"type": "contextrec_done", "pid": pid, "exp": exp, "cond": cond,
+               "choice": decision, "done": "1",
+               "rec_view": str(rec_view), "total_view": str(total_view)}
+    # 尽力自动回传：若系统由问卷 window.open 打开，向 opener 投递数据，
+    # 问卷 HTML 题监听 message 后写入自定义变量。失败不影响下方完成码兜底。
+    components.html(
+        "<script>const d=" + json.dumps(payload, ensure_ascii=False) + ";"
+        "const ts=[];"
+        "try{if(window.opener)ts.push(window.opener);}catch(e){}"
+        "try{if(window.top&&window.top.opener)ts.push(window.top.opener);}catch(e){}"
+        "try{if(window.parent&&window.parent.opener)ts.push(window.parent.opener);}catch(e){}"
+        "ts.forEach(t=>{try{t.postMessage(d,'*');}catch(e){}});</script>",
+        height=0)
+
     url = return_url(decision)
     if url:
         st.link_button("返回问卷继续作答", url, type="primary", width="stretch")
     else:
         st.warning("问卷返回链接尚未配置：请研究者填写 QUESTIONNAIRE_URLS，"
                    "或在跳转链接中加入 ret 参数。")
+
+    code = f"{pid}|{decision}|{rec_view}|{total_view}"
+    with st.expander("备用完成码（若无法自动返回问卷）"):
+        st.code(code, language=None)
+        st.caption("请复制以上完成码，粘贴到问卷中对应的填空题，研究者据此核对您的选择与浏览时长。")
     st.markdown(FOOTER, unsafe_allow_html=True)
     st.stop()
