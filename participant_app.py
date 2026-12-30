@@ -11,15 +11,17 @@
 
 URL 参数模板（问卷各分组分别使用对应链接，pid 可省略由系统自动生成）：
   实验一   ?exp=exp1&cond=low&style=A|B
-           （只操纵一致性，固定目标导向；style 由问卷风格选择题传入，系统内不再自选）
-  实验二   ?exp=exp2&cond=high
-           （只操纵一致性，固定探索性浏览）
+           （一致性：推荐与偏好同风格的 5 件新商品；固定目标导向）
+  实验二   ?exp=exp2&cond=high&style=A|B
+           （不一致性：推荐与偏好反风格的 5 件新商品；固定探索性浏览）
   实验三A  ?exp=exp3a&cond=low|high&info=control|diagnostic
   实验三B  ?exp=exp3b&cond=low|high&surprise=natural|spoiler
   可选     &pid=被试ID（省略则自动生成）；&ret=问卷返回链接（https:// 开头）
 
 数据回传（完成码方案）：完成页醒目展示完成码 `pid|choice|rec_view|total_view`，
 被试复制后粘贴回问卷的填空题，研究者据此清洗数据。无需问卷平台高级版传参。
+choice 含义：实验一/二为勾选的商品编号以 + 连接（如 N001+N003，一件未选为 none）；
+实验三为 choose / skip。
 
 图片插槽：data/product_images/{商品编号}.png 为图一，{商品编号}_2.png 为图二
 （支持 png/jpg/jpeg；缺图显示占位卡片，不影响运行）。
@@ -59,6 +61,9 @@ PRICES = {
     "P016": 169, "P017": 169,
     "P018": 399, "P019": 399,
     "P020": 129,
+    # 实验一/二新推荐商品：前测未定价格保持 None（卡片不显示价格行）
+    "N001": None, "N002": None, "N003": None, "N004": None, "N005": None,
+    "B001": None, "B002": None, "B003": None, "B004": None, "B005": None,
 }
 
 # 实验三A「需求匹配度解析」四维度参数（与见数问卷 41273418585 条件C/D 文案一致）。
@@ -102,13 +107,37 @@ PRODUCTS = {
     "P018": ("经典户外防泼水双肩背包", "传统双肩背包款式，面向户外徒步使用。"),
     "P019": ("模块化磁吸机能斜挎/胸挂变形包", "模块化斜挎/胸挂设计，区别于传统双肩背包款式，面向同一户外徒步任务。"),
     "P020": ("磁吸悬浮月球造型香薰扩香器", "月球造型与磁吸悬浮视觉设计，外观新颖，属于居家生活用品。"),
+    # 实验一/二 新推荐商品（北欧 N / 波普 B），名称与编号取自用户图片文件夹命名
+    "N001": ("柜子", "极简北欧风格。"),
+    "N002": ("融蜡灯", "极简北欧风格。"),
+    "N003": ("椅子", "极简北欧风格。"),
+    "N004": ("冷水壶", "极简北欧风格。"),
+    "N005": ("桌子", "极简北欧风格。"),
+    "B001": ("灯", "波普艺术风格。"),
+    "B002": ("抱枕", "波普艺术风格。"),
+    "B003": ("马克杯", "波普艺术风格。"),
+    "B004": ("摆件", "波普艺术风格。"),
+    "B005": ("台灯", "波普艺术风格。"),
+    # 实验三B 偏好档案专用图（与实验一/二基线 P001–P003 区分）
+    "A001": ("纯白马克杯", "极简纯白、原木素雅风格。"),
+    "A002": ("原木笔筒", "极简纯白、原木素雅风格。"),
+    "A003": ("素色抱枕", "极简纯白、原木素雅风格。"),
 }
 
 EXP1_BASELINE = {"A": ["P001", "P002", "P003", "P004"],
                  "B": ["P005", "P006", "P007", "P008"]}
-EXP2_ORDERS = ["P011", "P012", "P013", "P014", "P015"]
+# 实验一/二 新推荐商品池：实验一=同风格（一致），实验二=反风格（不一致）
+NORDIC_REC = ["N001", "N002", "N003", "N004", "N005"]
+POP_REC = ["B001", "B002", "B003", "B004", "B005"]
+
+
+def rec_products(exp: str, style: str) -> list[str]:
+    nordic = style == "A"
+    if exp == "exp1":
+        return NORDIC_REC if nordic else POP_REC
+    return POP_REC if nordic else NORDIC_REC
 # 实验三B 偏好档案（与见数问卷 41273418638 一致：纯白马克杯/原木笔筒/素色抱枕）
-EXP3B_ARCHIVE = [("P001", "纯白马克杯"), ("P002", "原木笔筒"), ("P003", "素色抱枕")]
+EXP3B_ARCHIVE = [("A001", "纯白马克杯"), ("A002", "原木笔筒"), ("A003", "素色抱枕")]
 
 # 实验三B 刺激卡片（与见数问卷 41273418638 条件A–D 文案一致）
 EXP3B_STIMULUS = {
@@ -136,12 +165,7 @@ REC_INTRO = "以下商品由平台根据您的偏好画像生成，请您阅读�
 
 
 def stimulus_product(exp: str, cond: str, style: str | None) -> str:
-    if exp == "exp1":
-        if style == "A":
-            return "P009" if cond == "low" else "P010"
-        return "P010" if cond == "low" else "P009"
-    return {"exp2": {"low": "P016", "high": "P017"},
-            "exp3a": {"low": "P018", "high": "P019"},
+    return {"exp3a": {"low": "P018", "high": "P019"},
             "exp3b": {"low": "P009", "high": "P020"}}[exp][cond]
 
 
@@ -174,14 +198,14 @@ def prior_decision(pid: str):
 # 图片与卡片渲染
 # ======================================================================
 
-def find_image(product_id: str, second: bool = False):
-    stem = f"{product_id}_2" if second else product_id
+def find_image(product_id: str, index: int = 0):
+    stem = product_id if index == 0 else f"{product_id}_{index + 1}"
     for ext in (".png", ".jpg", ".jpeg"):
         path = IMAGE_DIR / f"{stem}{ext}"
         if path.exists():
             return path
-    if second:
-        return find_image(product_id)  # 只有一张图时图二复用图一
+    if index > 0:
+        return find_image(product_id)  # 缺该角度图时复用图一
     return None
 
 
@@ -198,8 +222,8 @@ def hero_datauri() -> str:
     return "data:image/jpeg;base64," + base64.b64encode(path.read_bytes()).decode()
 
 
-def show_image(product_id: str, second: bool = False, height: int = 150):
-    img = find_image(product_id, second)
+def show_image(product_id: str, index: int = 0, height: int = 150):
+    img = find_image(product_id, index)
     if img is not None:
         st.image(str(img), width="stretch")
     else:
@@ -207,7 +231,7 @@ def show_image(product_id: str, second: bool = False, height: int = 150):
                     unsafe_allow_html=True)
 
 
-def product_card(product_id: str, two_images: bool = False, badge: str | None = None,
+def product_card(product_id: str, image_count: int = 1, badge: str | None = None,
                  stimulus: dict | None = None, name_override: str | None = None):
     name, desc = PRODUCTS[product_id]
     price = PRICES.get(product_id)
@@ -216,12 +240,11 @@ def product_card(product_id: str, two_images: bool = False, badge: str | None = 
     if name_override is not None:
         name = name_override
     with st.container(border=True):
-        if two_images:
-            c1, c2 = st.columns(2)
-            with c1:
-                show_image(product_id, second=False, height=200)
-            with c2:
-                show_image(product_id, second=True, height=200)
+        if image_count > 1:
+            cols = st.columns(image_count)
+            for i, col in enumerate(cols):
+                with col:
+                    show_image(product_id, index=i, height=200)
         else:
             show_image(product_id)
         st.markdown(f'<div class="p-name">{name}</div>', unsafe_allow_html=True)
@@ -407,7 +430,7 @@ def params_valid() -> str | None:
         return "缺少或无效的 cond 参数（low / high）"
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", pid or ""):
         return "缺少或无效的 pid 参数（被试ID，仅限字母/数字/下划线/连字符）"
-    if exp == "exp1" and style not in ("A", "B"):
+    if exp in ("exp1", "exp2") and style not in ("A", "B"):
         return "缺少或无效的 style 参数（A / B，由问卷风格选择题传入）"
     if exp == "exp3a" and info not in ("control", "diagnostic"):
         return "缺少或无效的 info 参数（control / diagnostic）"
@@ -425,7 +448,7 @@ def researcher_help(error: str):
                 "把 `被试ID` 换成问卷平台传递的唯一编号：")
     templates = {
         "实验一": "?exp=exp1&cond=low&style=A&pid=TEST001",
-        "实验二": "?exp=exp2&cond=high&pid=TEST001",
+        "实验二": "?exp=exp2&cond=high&style=A&pid=TEST001",
         "实验三A": "?exp=exp3a&cond=low&info=control&pid=TEST001",
         "实验三B": "?exp=exp3b&cond=low&surprise=natural&pid=TEST001",
     }
@@ -433,7 +456,7 @@ def researcher_help(error: str):
         st.markdown(f"- **{name}**：`{t}`　[点此预览]({t})")
     st.caption("cond=low/high 为不一致性条件（实验一收 low、实验二收 high）；"
                "实验一固定目标导向、实验二固定探索性，无需 goal 参数；"
-               "style=A/B 为实验一问卷中选定的偏好风格；"
+               "style=A/B 为问卷中选定的偏好风格（实验一推荐同风格、实验二推荐反风格）；"
                "info=control/diagnostic 为诊断性干预；surprise=natural/spoiler 为剧透干预。"
                "完整组合清单见《部署指南.md》。")
     st.stop()
@@ -520,7 +543,7 @@ if page == "welcome":
 # ---------------- 偏好基线页 ----------------
 if page == "baseline":
     step = 2
-    if exp == "exp1":
+    if exp in ("exp1", "exp2"):
         shop_header("您的偏好档案")
         step_caption(step, total_steps(), "偏好商品示例")
         st.markdown(f"根据您在问卷中选择的**风格 {'A（极简北欧）' if style == 'A' else 'B（波普艺术）'}**，"
@@ -530,23 +553,7 @@ if page == "baseline":
             cols = st.columns(2)
             for col, pid_ in zip(cols, ids[row * 2:row * 2 + 2]):
                 with col:
-                    product_card(pid_)
-    elif exp == "exp2":
-        shop_header("您的历史订单")
-        step_caption(step, total_steps(), "过去一年的购买记录")
-        st.markdown("以下是您在过去一年购买的 5 笔居家用品订单：")
-        for i, pid_ in enumerate(EXP2_ORDERS, 1):
-            with st.container(border=True):
-                c1, c2 = st.columns([1, 2.2])
-                with c1:
-                    show_image(pid_, height=110)
-                with c2:
-                    name, desc = PRODUCTS[pid_]
-                    st.markdown(f'<div class="order-title">订单 {i} '
-                                f'<span class="order-status">已完成</span></div>',
-                                unsafe_allow_html=True)
-                    st.markdown(f'<div class="p-name">{name}</div>', unsafe_allow_html=True)
-                    st.markdown(f'<div class="p-desc">{desc}</div>', unsafe_allow_html=True)
+                    product_card(pid_, image_count=2)
     elif exp == "exp3a":
         shop_header("您的装备偏好档案")
         step_caption(step, total_steps(), "既有装备偏好")
@@ -589,14 +596,42 @@ if page == "recommend":
     shop_header("猜你喜欢" if exp == "exp3b" else "为您精选")
     step = total_steps()
     step_caption(step, total_steps(), "浏览推荐并做出选择")
+    if exp in ("exp1", "exp2"):
+        ids = rec_products(exp, style)
+        st.markdown("以下 5 件商品由平台根据您的偏好画像生成。请浏览后**勾选您愿意选择的商品**"
+                    "（可多选，也可一件都不选），再点击确认。")
+        selected = []
+        for row in range(3):
+            cols = st.columns(2)
+            for col, pid_ in zip(cols, ids[row * 2:row * 2 + 2]):
+                with col:
+                    product_card(pid_, badge=REC_BADGE)
+                    if st.checkbox("选择该商品", key=f"sel_{pid_}"):
+                        selected.append(pid_)
+        st.write("")
+        if st.button("确认我的选择", type="primary", width="stretch"):
+            decision = "+".join(selected) if selected else "none"
+            rec_view = round(time.time() - st.session_state.get("rec_ts", time.time()), 1)
+            total_view = round(time.time() - st.session_state.get("start_ts", time.time()), 1)
+            log_event(pid, "decision", exp=exp, cond=cond, goal=goal, info=info,
+                      surprise=surprise, style=style, selected=selected,
+                      n_selected=len(selected), decision=decision,
+                      rec_view_seconds=rec_view, total_view_seconds=total_view)
+            st.session_state.decision = decision
+            st.session_state.rec_view = rec_view
+            st.session_state.total_view = total_view
+            goto("done")
+        st.markdown(FOOTER, unsafe_allow_html=True)
+        st.stop()
+
     product_id = stimulus_product(exp, cond, style)
     if exp in ("exp3a", "exp3b"):
         st.markdown(REC_INTRO)
     if exp == "exp3b":
-        product_card(product_id, two_images=True, badge=REC_BADGE_3B,
-                     stimulus=EXP3B_STIMULUS[cond])
+        product_card(product_id, image_count=3 if cond == "low" else 2,
+                     badge=REC_BADGE_3B, stimulus=EXP3B_STIMULUS[cond])
     else:
-        product_card(product_id, two_images=True, badge=REC_BADGE)
+        product_card(product_id, image_count=2, badge=REC_BADGE)
 
     if exp == "exp3a" and info == "diagnostic":
         dims = DIAGNOSTIC_INFO[product_id]
@@ -632,7 +667,13 @@ if page == "recommend":
 if page == "done":
     shop_header("任务完成")
     decision = st.session_state.get("decision", "choose")
-    if decision == "choose":
+    if exp in ("exp1", "exp2"):
+        n = 0 if decision == "none" else len(decision.split("+"))
+        if n > 0:
+            st.success(f"您选择的 {n} 件商品已记录，感谢您的参与！")
+        else:
+            st.info("您的浏览结果已记录，感谢您的参与！")
+    elif decision == "choose":
         st.success("您选择的商品已记录，感谢您的参与！")
     else:
         st.info("您的浏览结果已记录，感谢您的参与！")
