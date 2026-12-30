@@ -561,7 +561,7 @@ if page == "baseline":
                     '<br>您过去一年购买的户外装备均为<b>传统双肩背包款式</b>。</div>',
                     unsafe_allow_html=True)
         st.write("")
-        product_card("P018", badge="您过往购买的背包款式")
+        product_card("P018", image_count=3, badge="您过往购买的背包款式")
     else:
         shop_header("您的偏好档案")
         step_caption(step, total_steps(), "过去一年购买的居家用品")
