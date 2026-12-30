@@ -59,7 +59,7 @@ QUESTIONNAIRE_URLS = {
 PRICES = {
     "P009": None, "P010": None,
     "P016": 169, "P017": 169,
-    "P018": 399, "P019": 399,
+    "P018": 399, "P019": 399, "A004": 399,
     "P020": 129,
     # 实验一/二新推荐商品：前测未定价格保持 None（卡片不显示价格行）
     "N001": None, "N002": None, "N003": None, "N004": None, "N005": None,
@@ -122,6 +122,7 @@ PRODUCTS = {
     "A001": ("纯白马克杯", "极简纯白、原木素雅风格。"),
     "A002": ("原木笔筒", "极简纯白、原木素雅风格。"),
     "A003": ("素色抱枕", "极简纯白、原木素雅风格。"),
+    "A004": ("经典户外防泼水双肩背包", "传统双肩背包款式，面向户外徒步使用。"),
 }
 
 EXP1_BASELINE = {"A": ["P001", "P002", "P003", "P004"],
@@ -561,7 +562,7 @@ if page == "baseline":
                     '<br>您过去一年购买的户外装备均为<b>传统双肩背包款式</b>。</div>',
                     unsafe_allow_html=True)
         st.write("")
-        product_card("P018", image_count=3, badge="您过往购买的背包款式")
+        product_card("A004", image_count=3, badge="您过往购买的背包款式")
     else:
         shop_header("您的偏好档案")
         step_caption(step, total_steps(), "过去一年购买的居家用品")
